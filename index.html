@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <title>音声TODO</title>
+  <style>
+    :root{--bg:#f6f7fb;--card:#fff;--text:#111827;--muted:#6b7280;--line:#e5e7eb;--accent:#111827;--danger:#dc2626;--ok:#16a34a;}
+    *{box-sizing:border-box} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
+    header{position:sticky;top:0;background:rgba(246,247,251,.92);backdrop-filter:blur(10px);padding:18px 16px 10px;z-index:2;border-bottom:1px solid var(--line)}
+    h1{font-size:22px;margin:0 0 4px}.sub{font-size:13px;color:var(--muted)}
+    main{padding:14px;max-width:720px;margin:auto}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px;box-shadow:0 4px 16px rgba(17,24,39,.04)}
+    textarea,input,button,select{font:inherit} textarea,input[type="text"],input[type="password"],input[type="time"]{width:100%;border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff;color:var(--text)}
+    textarea{min-height:78px;resize:vertical}.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.btn{border:0;border-radius:12px;padding:12px 14px;background:var(--accent);color:#fff;font-weight:700}.btn.secondary{background:#e5e7eb;color:#111827}.btn.danger{background:var(--danger)}.btn.ok{background:var(--ok)}
+    .small{font-size:12px;color:var(--muted);line-height:1.5}.settings{display:grid;gap:10px}.todo{display:flex;gap:10px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line)}.todo:last-child{border-bottom:0}.check{min-width:28px;height:28px;border-radius:50%;border:2px solid var(--line);background:#fff}.todo.done .check{border-color:var(--danger);background:var(--danger)}.todoText{font-size:17px;line-height:1.5;white-space:pre-wrap;word-break:break-word}.todo.done .todoText{color:#6b7280;text-decoration:line-through;text-decoration-color:var(--danger);text-decoration-thickness:3px}.meta{font-size:12px;color:var(--muted);margin-top:4px}.actions{display:flex;gap:6px;margin-left:auto}.iconbtn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:7px 9px}.empty{text-align:center;color:var(--muted);padding:28px 8px}.pill{display:inline-block;background:#eef2ff;color:#3730a3;padding:2px 8px;border-radius:999px;font-size:12px;margin-left:6px}.hidden{display:none}.warn{background:#fff7ed;border-color:#fed7aa;color:#9a3412}.install{display:none}.install.show{display:block}
+  </style>
+</head>
+<body>
+<header>
+  <h1>音声TODO <span class="pill">簡易版</span></h1>
+  <div class="sub">音声・文字で追加 → 完了は赤線 → 完了後1日経過したものだけ指定時刻に削除</div>
+</header>
+<main>
+  <section id="installBox" class="card install">
+    <b>スマホにインストールできます</b>
+    <p class="small">AndroidのChromeでは「インストール」ボタン、iPhoneではSafariの共有ボタンから「ホーム画面に追加」を使ってください。</p>
+    <button id="installBtn" class="btn">インストール</button>
+  </section>
+
+  <section class="card">
+    <label class="small">TODO内容</label>
+    <textarea id="taskInput" placeholder="例：明日の朝、軽自動車の名義変更書類を確認する"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="voiceBtn" class="btn secondary">🎙 音声入力</button>
+      <button id="gptBtn" class="btn secondary">GPTで整える</button>
+      <button id="addBtn" class="btn">追加</button>
+    </div>
+    <p id="voiceStatus" class="small"></p>
+  </section>
+
+  <section class="card settings">
+    <div>
+      <label class="small">完了済みを削除する時刻</label>
+      <input id="cleanupTime" type="time" value="07:00">
+      <p class="small">完了してから24時間以上経ったTODOだけ、この時刻以降にアプリを開いた時点で削除します。</p>
+    </div>
+    <details>
+      <summary>GPT設定（任意）</summary>
+      <div style="margin-top:10px">
+        <label class="small">OpenAI APIキー</label>
+        <input id="apiKey" type="password" placeholder="sk-...（端末内に保存）">
+        <p class="small">試作用です。公開アプリにする場合は、APIキーをスマホ側に置かず、必ずサーバー経由にしてください。</p>
+      </div>
+    </details>
+  </section>
+
+  <section class="card warn">
+    <b>動作メモ</b>
+    <p class="small">この簡易版はTODOをスマホ内に保存します。スマホ変更・ブラウザ削除では消える場合があります。会社用で本格運用するなら、ログイン・クラウド保存・通知機能を追加してください。</p>
+  </section>
+
+  <section class="card">
+    <div class="row" style="margin-bottom:8px">
+      <b>リスト</b>
+      <button id="cleanupNowBtn" class="btn secondary" style="flex:0 0 auto">削除確認</button>
+    </div>
+    <div id="todoList"></div>
+  </section>
+</main>
+<script>
+const STORE='voiceTodoApp.v1';
+const $=id=>document.getElementById(id);
+let deferredPrompt=null;
+let state={tasks:[],cleanupTime:'07:00',apiKey:'',lastCleanupDate:''};
+
+function load(){
+  try{state={...state,...JSON.parse(localStorage.getItem(STORE)||'{}')}}catch(e){}
+  $('cleanupTime').value=state.cleanupTime||'07:00';
+  $('apiKey').value=state.apiKey||'';
+}
+function save(){localStorage.setItem(STORE,JSON.stringify(state));}
+function fmt(ts){return new Date(ts).toLocaleString('ja-JP',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}
+function todayKey(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function shouldCleanupNow(){
+  const [h,m]=(state.cleanupTime||'07:00').split(':').map(Number);
+  const now=new Date();
+  const scheduled=new Date(); scheduled.setHours(h,m,0,0);
+  return now>=scheduled && state.lastCleanupDate!==todayKey();
+}
+function cleanup(force=false){
+  if(!force && !shouldCleanupNow()) return;
+  const now=Date.now();
+  const before=state.tasks.length;
+  state.tasks=state.tasks.filter(t=>!(t.done && t.doneAt && now-t.doneAt>=24*60*60*1000));
+  state.lastCleanupDate=todayKey();
+  save(); render();
+  if(force) alert(`${before-state.tasks.length}件削除しました。`);
+}
+function addTask(text){
+  text=(text||'').trim(); if(!text) return;
+  state.tasks.unshift({id:crypto.randomUUID(),text,done:false,createdAt:Date.now(),doneAt:null});
+  save(); $('taskInput').value=''; render();
+}
+function toggleTask(id){
+  const t=state.tasks.find(x=>x.id===id); if(!t)return;
+  t.done=!t.done; t.doneAt=t.done?Date.now():null; save(); render();
+}
+function deleteTask(id){state.tasks=state.tasks.filter(x=>x.id!==id);save();render();}
+function render(){
+  const box=$('todoList');
+  if(!state.tasks.length){box.innerHTML='<div class="empty">TODOはありません</div>';return;}
+  box.innerHTML=state.tasks.map(t=>`<div class="todo ${t.done?'done':''}">
+    <button class="check" aria-label="完了切替" onclick="toggleTask('${t.id}')"></button>
+    <div style="flex:1"><div class="todoText">${escapeHtml(t.text)}</div><div class="meta">作成 ${fmt(t.createdAt)}${t.doneAt?' / 完了 '+fmt(t.doneAt):''}</div></div>
+    <div class="actions"><button class="iconbtn" onclick="deleteTask('${t.id}')">削除</button></div>
+  </div>`).join('');
+}
+function escapeHtml(s){return s.replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));}
+
+$('addBtn').onclick=()=>addTask($('taskInput').value);
+$('cleanupTime').onchange=e=>{state.cleanupTime=e.target.value;state.lastCleanupDate='';save();};
+$('apiKey').onchange=e=>{state.apiKey=e.target.value.trim();save();};
+$('cleanupNowBtn').onclick=()=>cleanup(true);
+
+$('voiceBtn').onclick=()=>{
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){$('voiceStatus').textContent='このブラウザは音声認識に対応していません。ChromeまたはSafariをお試しください。';return;}
+  const rec=new SR(); rec.lang='ja-JP'; rec.interimResults=false; rec.continuous=false;
+  $('voiceStatus').textContent='聞き取り中です…';
+  rec.onresult=e=>{const text=e.results[0][0].transcript;$('taskInput').value=($('taskInput').value+' '+text).trim();$('voiceStatus').textContent='聞き取りました。必要なら「GPTで整える」を押してください。';};
+  rec.onerror=e=>{$('voiceStatus').textContent='音声認識でエラーが出ました：'+e.error;};
+  rec.onend=()=>{if($('voiceStatus').textContent==='聞き取り中です…')$('voiceStatus').textContent='終了しました。';};
+  rec.start();
+};
+
+$('gptBtn').onclick=async()=>{
+  const key=(state.apiKey||'').trim(); const text=$('taskInput').value.trim();
+  if(!text){alert('先にTODO内容を入力してください。');return;}
+  if(!key){alert('GPTを使う場合はOpenAI APIキーを入力してください。APIキーなしでもTODO追加はできます。');return;}
+  $('gptBtn').disabled=true; $('gptBtn').textContent='整理中…';
+  try{
+    const res=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify({model:'gpt-5.5',input:`次の日本語音声メモを、短いTODO 1件として自然に整えてください。余計な説明は不要です。\n\n${text}`})});
+    const data=await res.json();
+    if(!res.ok) throw new Error(data.error?.message||'APIエラー');
+    const out=(data.output_text||'').trim();
+    if(out) $('taskInput').value=out;
+  }catch(err){alert('GPT処理に失敗しました：'+err.message);}
+  finally{$('gptBtn').disabled=false;$('gptBtn').textContent='GPTで整える';}
+};
+
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('installBox').classList.add('show');});
+$('installBtn').onclick=async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('installBox').classList.remove('show');};
+
+if('serviceWorker' in navigator){navigator.serviceWorker.register('./service-worker.js');}
+load(); cleanup(false); render();
+</script>
+</body>
+</html>
